@@ -12,7 +12,7 @@ Physical memory MiB: 3851
 Available to this app MiB: 2338
 Largest reservation OK, GiB: 64
 get-task-allow: true
-Debugger attached (needed for JIT): false
+Debugger attached (needed for JIT): false without StikDebug, true with it
 GPU: Apple A13 GPU
 Apple6: true
 Apple7: false
@@ -26,4 +26,4 @@ BC textures: false
 - M0 is complete: DroidProbe builds, installs and runs.
 - Metal 4 is absent, so the Andarium graphics path cannot be used.
 - 2338 MiB against a 1536 MiB minimum guest leaves 802 MiB for everything else. Tight.
-- `get-task-allow` is true, so a JIT attach can be attempted. Not yet tested.
+- StikDebug attaches. Allocating and executing JIT code is not yet tested.
