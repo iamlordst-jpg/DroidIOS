@@ -1,0 +1,57 @@
+name: M2 Build DroidShell
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-26-intel
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: imxieyi/Kernarium
+          ref: 4c56c337e5f5ab658e9fe49706e817cba2ffb61d
+      - uses: actions/checkout@v4
+        with:
+          path: droid
+      - name: Prepare
+        run: |
+          set -euo pipefail
+          command -v ninja || brew install ninja
+          mkdir -p .build/kernel/artifacts
+          curl -fL -o kernel.tar.gz https://github.com/imxieyi/Kernarium/releases/download/andarium-1.4/android-6.18-arm64-4k-20261223-kcrc3-android-arm64.tar.gz
+          tar -xzf kernel.tar.gz -C .build/kernel/artifacts
+          ls .build/kernel/artifacts
+          cp -R droid/droidshell droidshell
+          printf '\nadd_subdirectory(kernel)\nadd_subdirectory(droidshell)\n' >> CMakeLists.txt
+      - name: Configure
+        run: |
+          set -o pipefail
+          cmake --preset ios-device -DUML_BUILD_KERNEL_RUNNER=ON -DUML_BUILD_NETWORK_PROVIDER=OFF -DUML_BUILD_GPU=OFF -DUML_KERNEL_PRODUCT=android-17 2>&1 | tee configure.log
+      - name: Build
+        run: |
+          set -o pipefail
+          cmake --build .build/presets/ios-device --target DroidShell 2>&1 | tee build.log
+      - name: Package
+        run: |
+          set -euo pipefail
+          APP=out/Payload/DroidShell.app
+          mkdir -p "$APP"
+          cp .build/presets/ios-device/droidshell/DroidShell "$APP/"
+          cp droidshell/Info.plist LICENSE "$APP/"
+          (cd out && zip -qr DroidShell-unsigned.ipa Payload)
+      - name: Show first errors
+        if: failure()
+        run: |
+          cat configure.log build.log 2>/dev/null | grep -iE -A3 'error[: ]|FAILED:|undefined' | head -n 30 > errors.txt || true
+          msg=$(sed 's/%/%25/g' errors.txt | awk '{printf "%s%%0A", $0}')
+          echo "::error title=DroidShell build::$msg"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: DroidShell
+          path: |
+            out/*.ipa
+            *.log
+          if-no-files-found: ignore
