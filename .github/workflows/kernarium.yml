@@ -1,0 +1,40 @@
+name: M1 Build Kernarium core
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-26-intel
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: imxieyi/Kernarium
+          ref: 4c56c337e5f5ab658e9fe49706e817cba2ffb61d
+      - name: Tools
+        run: |
+          command -v ninja || brew install ninja
+          xcodebuild -version
+          cmake --version
+          python3 --version
+      - name: Configure
+        run: |
+          set -o pipefail
+          cmake --preset ios-device 2>&1 | tee configure.log
+      - name: Build
+        run: |
+          set -o pipefail
+          cmake --build --preset ios-device 2>&1 | tee build.log
+      - name: Show first errors
+        if: failure()
+        run: |
+          cat configure.log build.log 2>/dev/null | grep -iE -A3 'error[: ]|FAILED:' | head -n 30 > errors.txt || true
+          msg=$(sed 's/%/%25/g' errors.txt | awk '{printf "%s%%0A", $0}')
+          echo "::error title=Kernarium build::$msg"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: kernarium-logs
+          path: "*.log"
+          if-no-files-found: ignore
