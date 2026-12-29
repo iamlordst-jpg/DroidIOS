@@ -21,7 +21,7 @@ jobs:
       - name: Configure
         run: |
           set -o pipefail
-          cmake --preset ios-device 2>&1 | tee configure.log
+          cmake --preset ios-device -DUML_BUILD_KERNEL_RUNNER=ON -DUML_BUILD_NETWORK_PROVIDER=OFF -DUML_BUILD_GPU=OFF 2>&1 | tee configure.log
       - name: Build
         run: |
           set -o pipefail
