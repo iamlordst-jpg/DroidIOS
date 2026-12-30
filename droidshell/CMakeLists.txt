@@ -3,6 +3,8 @@
 get_target_property(_droid_kernel "${UML_ACTIVE_KERNEL_ARTIFACT_TARGET}" UML_KERNEL_IMAGE)
 
 add_executable(DroidShell main.mm)
+# The workflow assembles the .app itself, so keep CMake from making a bundle.
+set_target_properties(DroidShell PROPERTIES MACOSX_BUNDLE FALSE)
 target_link_libraries(DroidShell PRIVATE UML::Emulator "-framework Foundation" "-framework UIKit")
 target_link_options(
     DroidShell
