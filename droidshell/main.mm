@@ -12,6 +12,7 @@
 #include <mach-o/ldsyms.h>
 #include <signal.h>
 #include <stdio.h>
+#include <sys/socket.h>
 #include <unistd.h>
 
 static NSString *LogPath() {
@@ -23,19 +24,28 @@ static void Boot() {
     const int log = open(LogPath().fileSystemRepresentation, O_WRONLY | O_CREAT | O_TRUNC | O_APPEND, 0644);
     if (log < 0) return;
     // Host messages go straight to the file, so a panic cannot lose them.
+    dup2(log, STDOUT_FILENO);
     dup2(log, STDERR_FILENO);
+    const int null = open("/dev/null", O_RDONLY);
+    if (null >= 0) dup2(null, STDIN_FILENO);
 
-    // The guest console needs pipes: input stays open and empty, output is copied to the log.
-    int input[2];
-    int output[2];
-    if (pipe(input) != 0 || pipe(output) != 0) return;
-    dup2(input[0], STDIN_FILENO);
-    dup2(output[1], STDOUT_FILENO);
-    const int source = output[0];
+    // The guest serial port is one end of a socket. The other end is copied to the log.
+    int console[2];
+    if (socketpair(AF_UNIX, SOCK_STREAM, 0, console) != 0) return;
+    const int host = console[0];
     [[[NSThread alloc] initWithBlock:^{
         char buffer[4096];
         ssize_t got;
-        while ((got = read(source, buffer, sizeof(buffer))) > 0) (void)write(log, buffer, static_cast<size_t>(got));
+        while ((got = read(host, buffer, sizeof(buffer))) > 0) (void)write(log, buffer, static_cast<size_t>(got));
+    }] start];
+    const std::string serial = "ssl0=fd:" + std::to_string(console[1]) + ",fd:" + std::to_string(console[1]);
+
+    // Shows whether the app is still alive when the guest says nothing.
+    [[[NSThread alloc] initWithBlock:^{
+        for (int seconds = 10; seconds <= 120; seconds += 10) {
+            sleep(10);
+            dprintf(log, "DroidShell: alive after %d s\n", seconds);
+        }
     }] start];
 
     // The engine requires a disk path. This test boots from the initramfs and never mounts it.
@@ -49,7 +59,7 @@ static void Boot() {
 
     unsigned long size = 0;
     const uint8_t *kernel = getsectiondata(&_mh_execute_header, "__TEXT", "__uml_elf", &size);
-    dprintf(STDERR_FILENO, "DroidShell 2: kernel section %lu bytes\n", size);
+    dprintf(STDERR_FILENO, "DroidShell 3: kernel section %lu bytes\n", size);
 
     uml_emulator_config config = {};
     config.abi_version = UML_EMULATOR_ABI_VERSION;
@@ -65,8 +75,8 @@ static void Boot() {
 
     const char *const arguments[] = {
         "droidshell", "mem=256M", "ncpus=1", "--execution-engine=gadgets",
-        "--guest-hibernation=off", "stderr=1", "con=null", "con0=fd:0,fd:1",
-        "console=tty0", "ignore_loglevel", initrd.c_str(),
+        "--guest-hibernation=off", "stderr=1", "con=null", serial.c_str(),
+        "console=ttyS0", "ignore_loglevel", initrd.c_str(),
     };
     const int count = static_cast<int>(sizeof(arguments) / sizeof(arguments[0]));
     const int result = uml_emulator_run(emulator, count, arguments, nullptr);
