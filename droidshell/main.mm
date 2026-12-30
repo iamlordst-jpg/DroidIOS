@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Boots the embedded kernel with no usable root filesystem and records its log.
-// Success is a Linux boot log. A panic at "mount root" is the expected end.
+// Boots the embedded kernel into a tiny generated initramfs and records its log.
+// Success is the line "DroidIOS: hello from Linux userspace".
 #import <UIKit/UIKit.h>
 
 #include <uml/emulator.h>
+
+#include "initrd.h"
 
 #include <fcntl.h>
 #include <mach-o/getsect.h>
@@ -18,20 +20,36 @@ static NSString *LogPath() {
 }
 
 static void Boot() {
-    const int log = open(LogPath().fileSystemRepresentation, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    const int log = open(LogPath().fileSystemRepresentation, O_WRONLY | O_CREAT | O_TRUNC | O_APPEND, 0644);
     if (log < 0) return;
-    dup2(log, STDOUT_FILENO);
+    // Host messages go straight to the file, so a panic cannot lose them.
     dup2(log, STDERR_FILENO);
-    const int null = open("/dev/null", O_RDONLY);
-    if (null >= 0) dup2(null, STDIN_FILENO);
 
-    // An empty disk: the engine requires a path, and this test never mounts it.
+    // The guest console needs pipes: input stays open and empty, output is copied to the log.
+    int input[2];
+    int output[2];
+    if (pipe(input) != 0 || pipe(output) != 0) return;
+    dup2(input[0], STDIN_FILENO);
+    dup2(output[1], STDOUT_FILENO);
+    const int source = output[0];
+    [[[NSThread alloc] initWithBlock:^{
+        char buffer[4096];
+        ssize_t got;
+        while ((got = read(source, buffer, sizeof(buffer))) > 0) (void)write(log, buffer, static_cast<size_t>(got));
+    }] start];
+
+    // The engine requires a disk path. This test boots from the initramfs and never mounts it.
     NSString *disk = [NSTemporaryDirectory() stringByAppendingPathComponent:@"empty.img"];
     [[NSMutableData dataWithLength:1 << 20] writeToFile:disk atomically:YES];
 
+    const std::vector<uint8_t> image = droid::initramfs();
+    NSString *ramdisk = [NSTemporaryDirectory() stringByAppendingPathComponent:@"initrd.cpio"];
+    [[NSData dataWithBytes:image.data() length:image.size()] writeToFile:ramdisk atomically:YES];
+    const std::string initrd = std::string("initrd=") + ramdisk.fileSystemRepresentation;
+
     unsigned long size = 0;
     const uint8_t *kernel = getsectiondata(&_mh_execute_header, "__TEXT", "__uml_elf", &size);
-    dprintf(STDERR_FILENO, "DroidShell: kernel section %lu bytes\n", size);
+    dprintf(STDERR_FILENO, "DroidShell 2: kernel section %lu bytes\n", size);
 
     uml_emulator_config config = {};
     config.abi_version = UML_EMULATOR_ABI_VERSION;
@@ -47,7 +65,8 @@ static void Boot() {
 
     const char *const arguments[] = {
         "droidshell", "mem=256M", "ncpus=1", "--execution-engine=gadgets",
-        "--guest-hibernation=off", "stderr=1", "con=null", "console=tty0",
+        "--guest-hibernation=off", "stderr=1", "con=null", "con0=fd:0,fd:1",
+        "console=tty0", "ignore_loglevel", initrd.c_str(),
     };
     const int count = static_cast<int>(sizeof(arguments) / sizeof(arguments[0]));
     const int result = uml_emulator_run(emulator, count, arguments, nullptr);
