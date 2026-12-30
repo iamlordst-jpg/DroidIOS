@@ -9,6 +9,8 @@ target_link_libraries(DroidShell PRIVATE UML::Emulator "-framework Foundation" "
 target_link_options(
     DroidShell
     PRIVATE
+        # The kernel finds host functions with dlsym(), so they must be exported.
+        "LINKER:-export_dynamic"
         "LINKER:-force_load,$<TARGET_FILE:uml_emulator>"
         "LINKER:-sectcreate,__TEXT,__uml_elf,${_droid_kernel}"
         "LINKER:-sectalign,__TEXT,__uml_elf,0x4000"
